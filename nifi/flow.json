@@ -1,0 +1,148 @@
+{
+  "services": [
+    {
+      "name": "Kafka · sales",
+      "type": "Kafka3ConnectionService",
+      "properties": {
+        "Bootstrap Servers": "kafka:9092"
+      }
+    },
+    {
+      "name": "PostgreSQL · sales",
+      "type": "DBCPConnectionPool",
+      "properties": {
+        "Database Connection URL": "jdbc:postgresql://postgres:5432/sales?reWriteBatchedInserts=true",
+        "Database Driver Class Name": "org.postgresql.Driver",
+        "Database Driver Location(s)": "/jdbc/postgresql.jar",
+        "Database User": "lab",
+        "Password": "$POSTGRES_PASSWORD"
+      }
+    },
+    {
+      "name": "JSON · sales",
+      "type": "JsonTreeReader",
+      "properties": {
+        "Schema Access Strategy": "Use 'Schema Text' Property",
+        "Schema Text": "$SCHEMA"
+      }
+    }
+  ],
+  "processors": [
+    {
+      "name": "Kafka · sales",
+      "type": "ConsumeKafka",
+      "position": {
+        "x": 50,
+        "y": 80
+      },
+      "properties": {
+        "Kafka Connection Service": "@Kafka3ConnectionService",
+        "Topics": "sales",
+        "Group ID": "nifi-sales",
+        "Auto Offset Reset": "earliest",
+        "Processing Strategy": "DEMARCATOR",
+        "Message Demarcator": "\n"
+      }
+    },
+    {
+      "name": "PostgreSQL · sales_raw",
+      "type": "PutDatabaseRecord",
+      "position": {
+        "x": 50,
+        "y": 435
+      },
+      "properties": {
+        "Record Reader": "@JsonTreeReader",
+        "Database Connection Pooling Service": "@DBCPConnectionPool",
+        "Database Type": "PostgreSQL",
+        "Statement Type": "UPSERT",
+        "Table Name": "sales_raw",
+        "Update Keys": "source_file,id",
+        "Translate Field Names": "false"
+      },
+      "terminate": [
+        "success"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "from": "ConsumeKafka",
+      "to": "PutDatabaseRecord",
+      "relationships": [
+        "success"
+      ]
+    },
+    {
+      "from": "PutDatabaseRecord",
+      "to": "PutDatabaseRecord",
+      "relationships": [
+        "retry",
+        "failure"
+      ],
+      "bends": [
+        {
+          "x": 600,
+          "y": 470
+        },
+        {
+          "x": 600,
+          "y": 580
+        }
+      ]
+    }
+  ],
+  "fields": [
+    "source_file",
+    "id",
+    "customer_first_name",
+    "customer_last_name",
+    "customer_age",
+    "customer_email",
+    "customer_country",
+    "customer_postal_code",
+    "customer_pet_type",
+    "customer_pet_name",
+    "customer_pet_breed",
+    "seller_first_name",
+    "seller_last_name",
+    "seller_email",
+    "seller_country",
+    "seller_postal_code",
+    "product_name",
+    "product_category",
+    "product_price",
+    "product_quantity",
+    "sale_date",
+    "sale_customer_id",
+    "sale_seller_id",
+    "sale_product_id",
+    "sale_quantity",
+    "sale_total_price",
+    "store_name",
+    "store_location",
+    "store_city",
+    "store_state",
+    "store_country",
+    "store_phone",
+    "store_email",
+    "pet_category",
+    "product_weight",
+    "product_color",
+    "product_size",
+    "product_brand",
+    "product_material",
+    "product_description",
+    "product_rating",
+    "product_reviews",
+    "product_release_date",
+    "product_expiry_date",
+    "supplier_name",
+    "supplier_contact",
+    "supplier_email",
+    "supplier_phone",
+    "supplier_address",
+    "supplier_city",
+    "supplier_country"
+  ]
+}

@@ -1,0 +1,126 @@
+name: bigdatanifi
+x-python: &python
+  image: bigdatanifi-tools:local
+  pull_policy: never
+  working_dir: /lab
+  volumes:
+    - ./producer:/lab/producer:ro
+    - ./исходные данные:/lab/data:ro
+    - ./nifi:/lab/nifi:ro
+    - ./metabase:/lab/metabase:ro
+    - ./tests:/lab/tests:ro
+  environment:
+    PYTHONUNBUFFERED: "1"
+    PYTHONDONTWRITEBYTECODE: "1"
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-LabSales2026}
+    NIFI_PASSWORD: ${NIFI_PASSWORD:-LabNifiPass2026}
+    MB_PASSWORD: ${MB_PASSWORD:-LabSales2026!}
+
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: sales
+      POSTGRES_USER: lab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-LabSales2026}
+    ports: ["127.0.0.1:5545:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./postgres:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U lab -d sales"]
+      interval: 5s
+      timeout: 4s
+      retries: 60
+
+  kafka:
+    image: apache/kafka:3.9.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx512m"
+    volumes:
+      - messages:/var/lib/kafka/data
+
+  topic:
+    image: apache/kafka:3.9.1
+    depends_on: [kafka]
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        for i in {1..30}; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic sales --partitions 1 --replication-factor 1 && exit 0
+          sleep 3
+        done
+        exit 1
+
+  producer:
+    <<: *python
+    build: ./producer
+    depends_on:
+      topic: {condition: service_completed_successfully}
+    command: python producer/send.py
+
+  nifi:
+    image: apache/nifi:2.4.0
+    ports: ["127.0.0.1:8443:8443"]
+    environment:
+      SINGLE_USER_CREDENTIALS_USERNAME: admin
+      SINGLE_USER_CREDENTIALS_PASSWORD: ${NIFI_PASSWORD:-LabNifiPass2026}
+      NIFI_WEB_HTTPS_HOST: 0.0.0.0
+      NIFI_WEB_PROXY_HOST: localhost:8443,127.0.0.1:8443,nifi:8443
+      NIFI_JVM_HEAP_INIT: 512m
+      NIFI_JVM_HEAP_MAX: 1024m
+      NIFI_SENSITIVE_PROPS_KEY: ${NIFI_KEY:-Lab5SensitiveKey2026}
+    volumes:
+      - driver:/jdbc:ro
+
+  nifi-setup:
+    <<: *python
+    depends_on:
+      nifi: {condition: service_started}
+      topic: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
+    volumes:
+      - ./nifi:/lab/nifi:ro
+      - driver:/jdbc
+    command: python nifi/setup.py
+
+  metabase:
+    image: metabase/metabase:v0.55.12
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: metabase
+      MB_DB_PORT: 5432
+      MB_DB_USER: lab
+      MB_DB_PASS: ${POSTGRES_PASSWORD:-LabSales2026}
+      MB_DB_HOST: postgres
+      MB_ANON_TRACKING_ENABLED: "false"
+      MB_UNAGGREGATED_QUERY_ROW_LIMIT: "12000"
+      MB_AGGREGATED_QUERY_ROW_LIMIT: "20000"
+      JAVA_TOOL_OPTIONS: "-Xms256m -Xmx1024m"
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  metabase-setup:
+    <<: *python
+    depends_on:
+      metabase: {condition: service_started}
+      nifi-setup: {condition: service_completed_successfully}
+      producer: {condition: service_completed_successfully}
+    command: python -m metabase.setup
+
+volumes:
+  pgdata:
+  messages:
+  driver:
